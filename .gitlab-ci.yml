@@ -1,0 +1,57 @@
+stages:
+  - build
+  - security
+
+variables:
+  SBOM_FILE: sbom.json
+  DC_REPORT_DIR: dc-report
+
+# ------------------------
+# Генерация SBOM
+# ------------------------
+generate_sbom:
+  stage: build
+  image: python:3.12
+  rules:
+    - if: $CI_MERGE_REQUEST_ID
+  before_script:
+    - pip install cyclonedx-bom
+  script:
+    - cyclonedx-py requirements -o $SBOM_FILE
+  artifacts:
+    paths:
+      - $SBOM_FILE
+    expire_in: 1 week
+
+# ------------------------
+# Загрузка SBOM в Dependency Track
+# ------------------------
+upload_sbom:
+  stage: security
+  image: curlimages/curl:latest
+  rules:
+    - if: $CI_MERGE_REQUEST_ID
+  script:
+    - |
+      curl -X POST "$DEPENDENCY_TRACK_URL/api/v1/bom" \
+      -H "X-Api-Key: $DEPENDENCY_TRACK_API_KEY" \
+      -F "projectName=sbom-demo-project" \
+      -F "projectVersion=1.0" \
+      -F "bom=@$SBOM_FILE"
+  dependencies:
+    - generate_sbom
+
+# ------------------------
+# Dependency Check
+# ------------------------
+dependency_check:
+  stage: security
+  image: owasp/dependency-check:latest
+  rules:
+    - if: $CI_MERGE_REQUEST_ID
+  script:
+    - dependency-check.sh --scan /src --format HTML --out /src/$DC_REPORT_DIR
+  artifacts:
+    paths:
+      - $DC_REPORT_DIR
+    expire_in: 1 week
